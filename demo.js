@@ -1,7 +1,8 @@
 /*
  * Demo mode for Orbit (index.html?demo=1): for presentations.
  *
- *  - Signs in as the Admin view on its own, no username needed.
+ *  - Signs in on its own: the Admin view, or (Checklist app switch at the top,
+ *    &view=checklist) a sample moderator in the checklist.
  *  - Every Power Automate call is answered here with made-up sample data
  *    (fictional moderators, participants and bookings), so nothing is read
  *    from or written to SharePoint/Excel and no email is sent.
@@ -34,6 +35,56 @@
     clear: function () { this._m.clear(); },
   };
   try { Object.defineProperty(window, 'localStorage', { value: new MemStorage(), configurable: true }); } catch (e) {}
+
+  /* ---------- Two views: the Admin app and the Checklist app (moderators) ---------- */
+  function currentView() {
+    var v = new URLSearchParams(location.search).get('view');
+    try {
+      if (v === 'checklist' || v === 'admin') sessionStorage.setItem(KEY + '-view', v);
+      return sessionStorage.getItem(KEY + '-view') || 'admin';
+    } catch (e) { return v === 'checklist' ? 'checklist' : 'admin'; }
+  }
+  var VIEW = currentView();
+  function addSwitcher() {
+    if (document.getElementById('demoViewSwitch')) return;
+    var bar = document.createElement('div');
+    bar.id = 'demoViewSwitch';
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', 'Demo view');
+    bar.innerHTML =
+      '<span class="dvs-tag">Demo</span>' +
+      '<button type="button" data-v="admin">Admin app</button>' +
+      '<button type="button" data-v="checklist">Checklist app</button>';
+    var css = document.createElement('style');
+    css.textContent =
+      '#demoViewSwitch{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:2147483000;display:flex;align-items:center;gap:4px;' +
+      'padding:4px;border-radius:999px;background:rgba(20,21,24,.88);box-shadow:0 0 0 1px rgba(255,255,255,.12),0 10px 30px -8px rgba(0,0,0,.6);' +
+      '-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);font:600 14px/1 -apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif}' +
+      '#demoViewSwitch .dvs-tag{padding:0 8px 0 10px;color:#E6C35C;letter-spacing:.12em;text-transform:uppercase;font-size:10px}' +
+      '#demoViewSwitch button{all:unset;cursor:pointer;padding:9px 16px;border-radius:999px;color:#C9CCD1;transition:background-color .15s ease,color .15s ease}' +
+      '#demoViewSwitch button[aria-pressed="true"]{background:#F2F2F2;color:#1E1F22}' +
+      '#demoViewSwitch button:not([aria-pressed="true"]):hover{background:rgba(255,255,255,.1);color:#fff}' +
+      '#demoViewSwitch button:focus-visible{outline:2px solid #E6C35C;outline-offset:2px}' +
+      '@media (prefers-reduced-motion: reduce){#demoViewSwitch button{transition:none}}';
+    document.head.appendChild(css);
+    bar.querySelectorAll('button').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.dataset.v === VIEW));
+      b.addEventListener('click', function () {
+        if (b.dataset.v === VIEW) return;
+        // Sign out of the old view: drop the app's per-tab session, keep only the demo flags.
+        try {
+          Object.keys(sessionStorage).forEach(function (k) { if (k.indexOf(KEY) !== 0) sessionStorage.removeItem(k); });
+          sessionStorage.setItem(KEY + '-view', b.dataset.v);
+        } catch (e) {}
+        var u = new URL(location.href);
+        u.searchParams.set('demo', '1');
+        u.searchParams.set('view', b.dataset.v);
+        u.hash = '';
+        location.replace(u.toString());
+      });
+    });
+    document.body.appendChild(bar);
+  }
 
   /* ---------- Sample data ---------- */
   var seed = 20260601;
@@ -74,7 +125,7 @@
       firstName: pick(FIRST), lastName: pick(LAST),
       email: 'participant' + (p + 1) + '@example.com',
       phoneNumber: '(206) 555-' + String(1000 + p),
-      address: (100 + Math.floor(rnd() * 9800)) + ' Sample St, ' + c[0] + ', WA',
+      address: (100 + Math.floor(rnd() * 9800)) + ' Sample St, ' + c[0],
       state: 'WA', zipCode: c[1],
       status: p < 120 ? 'Active' : 'New',
     });
@@ -128,6 +179,10 @@
   var realFetch = window.fetch.bind(window);
   window.fetch = function (input, init) {
     var url = String((input && input.url) || input || '');
+    if (/nominatim\.openstreetmap\.org/i.test(url)) {
+      // Sample addresses aren't real: no map lookups.
+      return Promise.resolve(new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    }
     if (/powerplatform\.com|powerautomate|logic\.azure\.com|lakitu\./i.test(url)) {
       return new Promise(function (res) { setTimeout(function () { res(answer(url)); }, 180); });
     }
@@ -142,9 +197,11 @@
   function autoLogin() {
     var input = document.getElementById('loginUsername');
     if (!input || typeof window.doLogin !== 'function') return setTimeout(autoLogin, 50);
-    input.value = 'Admin-orbit';
+    addSwitcher();
+    // Checklist app: sign in as a sample moderator (Orbit Login ID only, no password).
+    input.value = VIEW === 'checklist' ? moderators[0].orbitLoginId : 'Admin-orbit';
     window.doLogin();
-    refreshOverview(0);
+    if (VIEW === 'admin') refreshOverview(0);
   }
   // The Overview paints before the sample data lands; repaint its numbers once everything is in.
   function refreshOverview(tries) {
